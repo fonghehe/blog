@@ -40,6 +40,8 @@ pnpm docs:dev
 
 ```bash
 pnpm docs:build
+pnpm docs:build:locale en
+pnpm docs:preview:locale en
 ```
 
 ## 👁️ Preview Build
@@ -84,4 +86,4 @@ pnpm docs:build
 
 See [reading paths](docs/en/guides.md), [editorial policy](docs/en/about.md) and the [content review report](maintenance/content-quality-report.md). Articles support `updated`, `lastVerified`, `version` and `series`; only record a verification date after checking the relevant behavior. Filters and pagination are shareable URLs. CI checks every language and rejects new issues against the documented debt baseline.
 
-The full build merges both language groups, sitemaps and five RSS feeds, then regenerates the final worker. Offline caching covers entry resources and visited pages; it does not download the entire archive. Mechanical content cleanup is not verification of every article.
+The full build merges all five independent language builds, sitemaps and five RSS feeds, then regenerates the final worker. Offline caching covers entry resources and visited pages; it does not download the entire archive. Mechanical content cleanup is not verification of every article.

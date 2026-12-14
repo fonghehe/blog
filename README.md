@@ -42,6 +42,17 @@ pnpm docs:dev
 pnpm docs:build
 ```
 
+日常写作时可以只构建当前语言。下例预览地址为 `http://localhost:4173/blog/en/`，可选语言为 `zh`、`en`、`ja`、`zh-tw`、`zh-hk`。简体中文的入口为 `/blog/`。
+
+```bash
+pnpm docs:build:locale en
+pnpm docs:preview:locale en
+```
+
+单语输出位于 `docs/.vitepress/dist-en/` 等独立目录。预览跨语言切换或离线访问时，请使用完整构建。VitePress 共用临时目录，本机按语言依次构建，请勿在同一工作目录同时执行多个构建命令。
+
+GitHub Actions 在独立环境中并行构建五种语言，另行执行一次 `pnpm check`。两者均成功后才合并、校验并发布。仅修改 README、维护说明、编辑器或本地工具配置时跳过部署。CI 摘要中会显示每种语言的耗时、采样堆内存峰值、进程常驻内存峰值和产物大小。单语言超过 90 秒、堆使用率超过 80%、单语言产物超过 150 MiB 或全站超过 750 MiB 时会预警。这些是项目的预警值，离线入口仍须小于 12 MiB。
+
 ## 👁️ 预览构建结果
 
 ```bash
@@ -79,13 +90,13 @@ MIT
 ```bash
 pnpm check            # 回归测试、文章统计、五种语言的内容与链接检查
 pnpm content:report   # 更新内容质量报告
-pnpm docs:build       # 两组构建、合并 sitemap、生成五语言 RSS 和最终离线缓存
+pnpm docs:build       # 五语分别构建，合并站点并验证链接、资源和离线缓存
 ```
 
 新增 [阅读路线](docs/guides.md) 与 [关于及内容说明](docs/about.md)。文章可使用 `updated`、`lastVerified`、`version`、`series` 字段；仅在真实核验后填写 `lastVerified`。搜索支持标题、摘要、标签，筛选与页码保存在 URL 中。
 
 历史待复核内容见 [质量报告](maintenance/content-quality-report.md)。已清理固定套用的生产声明并修正明确误标的 CSS 代码块；这不代表全部正文已验证。`maintenance/content-baseline.json` 记录剩余问题，CI 阻止新增问题；不要通过重新生成基线掩盖回归。
 
-离线模式缓存首页所需资源及访问过的页面，未访问页面需要联网；不会预下载全部文章。最终发布产物必须在两组构建合并后重新生成 Service Worker。
+离线模式缓存首页所需资源及访问过的页面，未访问页面需要联网；不会预下载全部文章。最终发布产物必须在五语构建合并后重新生成 Service Worker。
 
 时间字段约定：无时区的历史 YAML 时间按 UTC 解释，与 VitePress 解析结果保持一致；需要表达中国标准时间时使用显式的 `+08:00` 偏移。日期、修订日期与实际验证日期分别记录。

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run after merge-builds.js: cache versions must cover both language apps.
+// Run after merge-builds.js: cache versions must cover all five language apps.
 import { fileURLToPath } from 'node:url';
 import { finalizePwa } from './lib/publishing.mjs';
 

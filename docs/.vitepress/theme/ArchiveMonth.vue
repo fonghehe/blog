@@ -6,11 +6,9 @@ import { useRoute, withBase, useData } from "vitepress";
 const route = useRoute();
 const { lang, localeIndex } = useData();
 
-// 从路由中提取年份和月份，兼容 /archive/2018/01/
-// route.path = location.pathname（含 base，如 /blog/ja/archive/2025/01/），正则匹配仍可定位
-const match = route.path.match(/\/archive\/(\d{4})\/(\d{2})\//);
-const year = match ? parseInt(match[1]) : null;
-const month = match ? parseInt(match[2]) : null;
+const match = route.path.match(/\/(archive|posts)\/(\d{4})\/(\d{2})\//);
+const year = match ? Number(match[2]) : null;
+const month = match ? Number(match[3]) : null;
 
 // 使用 VitePress localeIndex 检测当前语言（route.path 含 base，不可直接 startsWith 判断）
 const localePrefix = computed(() => {
@@ -67,7 +65,6 @@ const t = computed(() => {
       backToArchive: "Archive Home →",
       noArticles: `No articles for ${monthNames[(month ?? 1) - 1]} ${year}`,
       fetchFailed: "Failed to get date",
-      yearPath: `/en/archive/${year}/`,
       archivePath: "/en/archive/",
     };
   }
@@ -78,7 +75,6 @@ const t = computed(() => {
       backToArchive: "アーカイブトップ →",
       noArticles: `${year}年${month}月の記事はありません`,
       fetchFailed: "日付の取得に失敗しました",
-      yearPath: `/ja/archive/${year}/`,
       archivePath: "/ja/archive/",
     };
   }
@@ -89,7 +85,6 @@ const t = computed(() => {
       backToArchive: "返回歸檔首頁 →",
       noArticles: `${year} 年 ${month} 月沒有文章`,
       fetchFailed: "獲取日期失敗",
-      yearPath: `/zh-tw/archive/${year}/`,
       archivePath: "/zh-tw/archive/",
     };
   }
@@ -100,7 +95,6 @@ const t = computed(() => {
       backToArchive: "返回歸檔首頁 →",
       noArticles: `${year} 年 ${month} 月冇文章`,
       fetchFailed: "攞唔到日期",
-      yearPath: `/zh-hk/archive/${year}/`,
       archivePath: "/zh-hk/archive/",
     };
   }
@@ -110,7 +104,6 @@ const t = computed(() => {
     backToArchive: "返回归档首页 →",
     noArticles: `${year} 年 ${month} 月没有文章`,
     fetchFailed: "获取日期失败",
-    yearPath: `/archive/${year}/`,
     archivePath: "/archive/",
   };
 });
@@ -146,7 +139,7 @@ function formatDate(d: string) {
     </ul>
 
     <div class="archive-nav">
-      <a :href="withBase(t.yearPath)" class="nav-link">{{ t.backToYear }}</a>
+      <a :href="withBase(`${localePrefix}/${match?.[1]}/${year}/`)" class="nav-link">{{ t.backToYear }}</a>
       <a :href="withBase(t.archivePath)" class="nav-link">{{
         t.backToArchive
       }}</a>

@@ -1,3 +1,4 @@
+import { localeBuild } from "../../scripts/lib/locale-build.mjs";
 import { createContentLoader, type ContentData } from "vitepress";
 import { type Post, normalizeTag } from "./meta";
 
@@ -29,29 +30,8 @@ function normalizeDateValue(raw: unknown): string {
 declare const data: Post[];
 export { data };
 
-// Only load content patterns relevant to current build mode to save memory
-const BUILD_MODE = process.env.BUILD_MODE as "main" | "zh-variants" | undefined;
-
-const basePatterns = ["posts/**/*.md", "archive/**/*.md"];
-const enJaPatterns = [
-  "en/posts/**/*.md",
-  "en/archive/**/*.md",
-  "ja/posts/**/*.md",
-  "ja/archive/**/*.md",
-];
-const zhVariantPatterns = [
-  "zh-tw/posts/**/*.md",
-  "zh-tw/archive/**/*.md",
-  "zh-hk/posts/**/*.md",
-  "zh-hk/archive/**/*.md",
-];
-
-const contentPatterns =
-  BUILD_MODE === "main"
-    ? [...basePatterns, ...enJaPatterns]
-    : BUILD_MODE === "zh-variants"
-      ? [...basePatterns, ...zhVariantPatterns]
-      : [...basePatterns, ...enJaPatterns, ...zhVariantPatterns];
+const { articleDirs } = localeBuild(process.env.BUILD_LOCALE);
+const contentPatterns = articleDirs.map((dir: string) => `${dir}/**/*.md`);
 
 export default createContentLoader(contentPatterns, {
   // No longer need includeSrc — readingTime and description are pre-computed

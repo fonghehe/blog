@@ -14,24 +14,13 @@
  */
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { localeBuild } from "./lib/locale-build.mjs";
 import { join, relative } from "node:path";
 
 const DOCS_DIR = join(process.cwd(), "docs");
 const DRY_RUN = process.argv.includes("--check");
 
-// Directories containing articles
-const SCAN_DIRS = [
-  "posts",
-  "archive",
-  "en/posts",
-  "en/archive",
-  "ja/posts",
-  "ja/archive",
-  "zh-tw/posts",
-  "zh-tw/archive",
-  "zh-hk/posts",
-  "zh-hk/archive",
-];
+const { articleDirs: SCAN_DIRS } = localeBuild(process.env.BUILD_LOCALE);
 
 const RE_CODE_BLOCK = /```[\s\S]*?```/g;
 const RE_FRONTMATTER = /^---[\s\S]*?---/m;

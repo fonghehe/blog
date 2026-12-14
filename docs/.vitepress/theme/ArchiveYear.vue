@@ -6,8 +6,7 @@ import { useRoute, withBase, useData } from "vitepress";
 const route = useRoute();
 const { lang, localeIndex } = useData();
 
-// 从路由中提取年份，兴 /blog/ja/archive/2025/ 中的 /archive/2025/ 匹配即可
-const yearMatch = route.path.match(/\/archive\/(\d{4})\//);
+const yearMatch = route.path.match(/\/(?:archive|posts)\/(\d{4})\//);
 const year = yearMatch ? parseInt(yearMatch[1]) : null;
 
 // 使用 VitePress localeIndex 检测当前语言（route.path 含 base，不可直接 startsWith 判断）

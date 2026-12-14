@@ -64,15 +64,49 @@ export function localePrefix(url: string): string {
   return url.match(/^\/(en|ja|zh-tw|zh-hk)(?:\/|$)/)?.[0].replace(/\/$/, "") || "";
 }
 
-export function relatedPosts<T extends { url: string; tags: string[]; date: string }>(
-  posts: T[], url: string, tags: string[], limit = 3,
-): T[] {
-  const currentTags = new Set(tags.map((tag) => tag.toLowerCase()));
-  return posts
-    .filter((p) => p.url !== url && localePrefix(p.url) === localePrefix(url))
-    .map((post) => ({ post, score: post.tags.filter((tag) => currentTags.has(tag.toLowerCase())).length }))
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || b.post.date.localeCompare(a.post.date))
-    .slice(0, limit)
-    .map(({ post }) => post);
+interface IndexedPost {
+  url: string;
+  tags: string[];
+  date: string;
+  series?: string;
+}
+
+// Build once per content module. Store positions to preserve the input order
+// when two posts tie on both score and date.
+export function createPostIndex<T extends IndexedPost>(posts: T[]) {
+  const tags = new Map<string, number[]>();
+  const series = new Map<string, T[]>();
+  function add<V>(index: Map<string, V[]>, key: string, value: V) {
+    const list = index.get(key);
+    if (list) list.push(value);
+    else index.set(key, [value]);
+  }
+
+  posts.forEach((post, position) => {
+    const prefix = localePrefix(post.url);
+    for (const tag of post.tags) add(tags, prefix + "/" + tag.toLowerCase(), position);
+    if (post.series && post.url.startsWith(prefix + "/posts/")) {
+      add(series, prefix + "/" + post.series, post);
+    }
+  });
+
+  return {
+    related(url: string, currentTags: string[], limit = 3): T[] {
+      const prefix = localePrefix(url);
+      const scores = new Map<number, number>();
+      for (const tag of new Set(currentTags.map(tag => tag.toLowerCase()))) {
+        for (const i of tags.get(prefix + "/" + tag) ?? []) {
+          if (posts[i].url !== url) scores.set(i, (scores.get(i) ?? 0) + 1);
+        }
+      }
+      return [...scores]
+        .sort(([a, x], [b, y]) => y - x || posts[b].date.localeCompare(posts[a].date) || a - b)
+        .slice(0, limit)
+        .map(([i]) => posts[i]);
+    },
+    inSeries(url: string, name: string): T[] {
+      const list = series.get(localePrefix(url) + "/" + name) ?? [];
+      return list.filter(post => post.url !== url).slice(0, 5);
+    },
+  };
 }

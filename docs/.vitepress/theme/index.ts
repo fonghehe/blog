@@ -1,3 +1,4 @@
+import { localePrefix } from "./post-list";
 import { h, defineAsyncComponent, nextTick } from "vue";
 import DefaultTheme from "vitepress/theme";
 import PostList from "./PostList.vue";
@@ -91,14 +92,11 @@ export default {
     app.component("ArchiveMonth", ArchiveMonth);
     app.component("ReadingPaths", ReadingPaths);
 
-    // Two separate builds (main: zh/en/ja; zh-variants: zh-tw/zh-hk) produce
-    // incompatible app.js bundles. SPA navigation across the boundary causes
-    // hydration mismatches and Vue internal crashes. Force a full page reload
-    // whenever the user navigates between the two build groups.
+    // Each locale has a separate app, search index and page hash map.
     if (typeof window !== "undefined") {
-      const isZhVariant = (path: string) => /\/(zh-tw|zh-hk)(\/|$)/.test(path);
+      const language = (path: string) => localePrefix(path.replace(/^\/blog\//, "/"));
       router.onBeforeRouteChange = (to: string) => {
-        if (isZhVariant(to) !== isZhVariant(window.location.pathname)) {
+        if (language(to) !== language(window.location.pathname)) {
           window.location.href = to;
           return false;
         }

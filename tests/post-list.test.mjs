@@ -42,13 +42,29 @@ test('shareable filters preserve unrelated parameters and omit default values', 
 });
 
 test('related reading excludes self, other languages and unrelated articles', async () => {
-  const { relatedPosts } = await load();
+  const { createPostIndex } = await load();
   const posts = [
     { url: '/posts/a.html', tags: ['React'], date: '2026-01-01' },
     { url: '/posts/b.html', tags: ['React'], date: '2026-01-02' },
     { url: '/en/posts/b.html', tags: ['React'], date: '2026-01-02' },
     { url: '/posts/c.html', tags: ['Vue'], date: '2026-01-03' },
   ];
-  assert.deepEqual(relatedPosts(posts, '/posts/a.html', ['React']), [posts[1]]);
-  assert.deepEqual(relatedPosts(posts, '/posts/a.html', []), []);
+  assert.deepEqual(createPostIndex(posts).related('/posts/a.html', ['React']), [posts[1]]);
+  assert.deepEqual(createPostIndex(posts).related('/posts/a.html', []), []);
+});
+
+test('indexed recommendations preserve score, date and stable tie order, with locale-specific series', async () => {
+  const { createPostIndex } = await load();
+  const posts = [
+    ['/posts/a', ['Vue'], '2026-05-01'],
+    ['/posts/b', ['Vue'], '2026-06-01'],
+    ['/posts/c', ['SSR'], '2026-06-01'],
+    ['/archive/d', ['Vue', 'SSR'], '2026-01-01'],
+    ['/ja/posts/e', ['Vue', 'SSR'], '2026-07-01'],
+  ].map(([url, tags, date]) => ({ url, tags, date, series: 'Rendering' }));
+  const index = createPostIndex(posts);
+  assert.deepEqual(index.related('/posts/a', ['SSR', 'vue', 'Vue']), [posts[3], posts[1], posts[2]]);
+  assert.deepEqual(index.related('/posts/other', ['vue'], 1), [posts[1]]);
+  assert.deepEqual(index.inSeries('/posts/a', 'Rendering'), [posts[1], posts[2]]);
+  assert.deepEqual(index.inSeries('/ja/posts/e', 'Rendering'), []);
 });

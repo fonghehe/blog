@@ -1,6 +1,7 @@
 import { defineConfig } from "vitepress";
 import { createPageHead, renderSearchMarkdown } from "./seo";
 import { finalizePwa, LOCALES } from "../../scripts/lib/publishing.mjs";
+import { localeBuild } from "../../scripts/lib/locale-build.mjs";
 import { buildRSS } from "./rss";
 import { zh } from "./locales/zh";
 import { en } from "./locales/en";
@@ -16,11 +17,8 @@ const reviewPaths = new Set<string>(
     .issues.map((issue: string) => issue.split(":")[0]),
 );
 
-// BUILD_MODE splits the build into two lighter passes to avoid OOM:
-//   'main'        → zh + en + ja
-//   'zh-variants' → zh + zh-tw + zh-hk
-//   undefined     → all 5 (dev mode only, needs lots of RAM)
-const BUILD_MODE = process.env.BUILD_MODE as "main" | "zh-variants" | undefined;
+const locale = process.env.BUILD_LOCALE;
+const { srcExclude, outDir, ignoreDeadLinks } = localeBuild(locale);
 
 // ── Analytics (Umami) ────────────────────────────────────────────────────────
 // Only injected in production builds to avoid polluting analytics with dev traffic.
@@ -44,33 +42,17 @@ export default defineConfig({
   base: "/blog/",
   // Share the large page hash map instead of repeating it in every article HTML.
   metaChunk: true,
+  // Archive pages can expose dozens of article links. Only fetch visited pages.
+  router: { prefetchLinks: false },
   title: "前端成长记录",
   description: "一个前端工程师从 2018 年开始的学习与成长记录。1,531 篇深度文章，涵盖框架原理、工程化实践与前沿探索。",
-  // The separate content check validates every locale. During a split build,
-  // only links into the other build group are absent from VitePress's page set.
-  ignoreDeadLinks: BUILD_MODE === "main"
-    ? [/^(?:\/blog)?\/(?:zh-tw|zh-hk)\//]
-    : BUILD_MODE === "zh-variants"
-      ? [/^(?:\/blog)?\/(?:en|ja)\//]
-      : false,
-  cacheDir:
-    BUILD_MODE === "zh-variants"
-      ? ".vitepress/cache-zh-variants"
-      : ".vitepress/cache",
-  outDir:
-    BUILD_MODE === "zh-variants"
-      ? ".vitepress/dist-zh-variants"
-      : ".vitepress/dist",
-  srcExclude:
-    BUILD_MODE === "main"
-      ? ["zh-tw/**/*.md", "zh-hk/**/*.md"]
-      : BUILD_MODE === "zh-variants"
-        ? ["en/**/*.md", "ja/**/*.md"]
-        : [],
+  srcExclude,
+  outDir,
+  ignoreDeadLinks,
   head: [
     ["link", { rel: "icon", href: "/blog/favicon.ico" }],
     ["meta", { name: "theme-color", content: "#3c8772" }],
-    ...(IS_PRODUCTION ? [
+    ...(IS_PRODUCTION && (!locale || process.env.BUILD_SITE) ? [
       ["link", { rel: "manifest", href: "/blog/manifest.webmanifest" }],
       ["script", { src: "/blog/registerSW.js", defer: "" }],
     ] as [string, Record<string, string>][] : []),
@@ -91,7 +73,15 @@ export default defineConfig({
   sitemap: {
     hostname: "https://fonghehe.github.io/blog/",
   },
-  transformHead({ pageData, siteConfig }) {
+  transformHead({ pageData, siteConfig, head }) {
+    // VitePress also emits preload links for dynamic imports. Keep the large
+    // locale index behind the search dialog's import instead.
+    for (let i = head.length - 1; i >= 0; i--) {
+      const [tag, attrs] = head[i];
+      if (tag === "link" && attrs.rel === "modulepreload" && attrs.href?.includes("@localSearchIndex")) {
+        head.splice(i, 1);
+      }
+    }
     return createPageHead(pageData, siteConfig.srcDir);
   },
   transformPageData(pageData) {
@@ -155,13 +145,9 @@ export default defineConfig({
     },
   },
   async buildEnd(config) {
-    // RSS 只在 main 构建生成
-    if (BUILD_MODE !== "zh-variants") {
-      await buildRSS(config);
-    }
-    // Each group has working registration artifacts. Re-run after the merge so
-    // the final version includes both apps and all locale shell fallbacks.
-    finalizePwa(config.outDir);
+    await buildRSS(config, locale);
+    // Split output shares one worker, generated only after all assets exist.
+    if (!locale) finalizePwa(config.outDir);
   },
   vite: {
     build: {

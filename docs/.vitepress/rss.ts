@@ -81,6 +81,9 @@ async function buildFeed(cfg: FeedConfig, siteConfig: SiteConfig) {
   writeFileSync(outPath, createRssFeed(cfg, posts).rss2());
 }
 
-export async function buildRSS(config: SiteConfig) {
-  await Promise.all(FEEDS.map((cfg) => buildFeed(cfg, config)));
+export async function buildRSS(config: SiteConfig, locale?: string) {
+  const feeds = locale
+    ? FEEDS.filter(feed => feed.outFile === (locale === "zh" ? "rss.xml" : `${locale}/rss.xml`))
+    : FEEDS;
+  await Promise.all(feeds.map((cfg) => buildFeed(cfg, config)));
 }

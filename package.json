@@ -6,8 +6,6 @@
   "scripts": {
     "docs:dev": "vitepress dev docs",
     "docs:build": "node scripts/precompute-meta.js && node scripts/sync-article-counts.js --check && node scripts/check-content.js && node scripts/parallel-build.js && node docs/.vitepress/merge-builds.js && node scripts/finalize-pwa.js && node scripts/verify-build.js",
-    "docs:build:main": "BUILD_MODE=main NODE_OPTIONS=--max-old-space-size=8192 vitepress build docs",
-    "docs:build:zh-variants": "BUILD_MODE=zh-variants NODE_OPTIONS=--max-old-space-size=8192 vitepress build docs",
     "docs:preview": "vitepress preview docs",
     "precompute": "node scripts/precompute-meta.js",
     "counts:sync": "node scripts/sync-article-counts.js",
@@ -16,7 +14,9 @@
     "content:check": "node scripts/check-content.js",
     "content:report": "node scripts/check-content.js --report",
     "check": "pnpm test && pnpm counts:check && pnpm content:check",
-    "build:check": "node scripts/verify-build.js"
+    "build:check": "node scripts/verify-build.js",
+    "docs:build:locale": "node --max-old-space-size=4096 scripts/build-locale.js",
+    "docs:preview:locale": "node scripts/build-locale.js --preview"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",

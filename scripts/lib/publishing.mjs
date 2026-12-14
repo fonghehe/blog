@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -68,27 +68,56 @@ function mergeAssets(src, dst) {
     const target = join(dst, entry.name);
     if (entry.isDirectory()) mergeAssets(join(src, entry.name), target);
     else if (!existsSync(target)) cpSync(join(src, entry.name), target);
+    else if (!readFileSync(target).equals(readFileSync(join(src, entry.name)))) {
+      throw new Error(`Conflicting asset: ${entry.name}`);
+    }
   }
 }
 
-export function mergeBuilds(main, variants) {
-  // Validate the entire input contract before changing the main output.
-  for (const file of ['index.html', 'en/index.html', 'ja/index.html', 'assets', 'hashmap.json', 'sitemap.xml']) required(join(main, file));
-  for (const file of ['zh-tw/index.html', 'zh-hk/index.html', 'assets', 'hashmap.json', 'sitemap.xml']) required(join(variants, file));
-  const mainMap = JSON.parse(readFileSync(join(main, 'hashmap.json'), 'utf8'));
-  const variantMap = JSON.parse(readFileSync(join(variants, 'hashmap.json'), 'utf8'));
-  const first = sitemapEntries(join(main, 'sitemap.xml'));
-  const second = sitemapEntries(join(variants, 'sitemap.xml'));
-  const entries = new Map(first.entries);
-  for (const [url, entry] of second.entries) if (!entries.has(url)) entries.set(url, entry);
-  const namespaces = [...new Set([...first.namespaces, ...second.namespaces])].join(' ');
-  const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset ${namespaces}>\n${[...entries.values()].join('\n')}\n</urlset>\n`;
-  for (const locale of ['zh-tw', 'zh-hk']) cpSync(join(variants, locale), join(main, locale), { recursive: true, force: true });
-  mergeAssets(join(variants, 'assets'), join(main, 'assets'));
-  for (const [key, value] of Object.entries(variantMap)) if (/^zh-(tw|hk)_/.test(key)) mainMap[key] = value;
-  writeFileSync(join(main, 'hashmap.json'), JSON.stringify(mainMap));
-  writeFileSync(join(main, 'sitemap.xml'), sitemap);
-  return { sitemapUrls: entries.size, hashEntries: Object.keys(mainMap).length };
+export function mergeBuilds(directory) {
+  const entries = new Map();
+  const namespaces = new Set();
+  const hashes = Object.create(null);
+  const builds = LOCALES.map(({ prefix }) => {
+    const dir = join(directory, 'dist-' + (prefix || 'zh'));
+    for (const file of ['index.html', 'rss.xml']) required(join(dir, prefix, file));
+    for (const file of ['assets', 'hashmap.json', 'sitemap.xml']) required(join(dir, file));
+    const sitemap = sitemapEntries(join(dir, 'sitemap.xml'));
+    for (const ns of sitemap.namespaces) namespaces.add(ns);
+    for (const [url, entry] of sitemap.entries) {
+      if (entries.has(url)) throw new Error(`Duplicate sitemap URL: ${url}`);
+      entries.set(url, entry);
+    }
+    const map = JSON.parse(readFileSync(join(dir, 'hashmap.json'), 'utf8'));
+    for (const [key, value] of Object.entries(map)) {
+      if (key in hashes) throw new Error(`Duplicate page hash key: ${key}`);
+      hashes[key] = value;
+    }
+    return { prefix, dir };
+  });
+
+  // Stage a clean site so a failed merge leaves the previous preview intact
+  // and deleted pages or old hashed assets cannot leak into a later release.
+  const stage = mkdtempSync(join(directory, 'dist-merge-'));
+  const output = join(directory, 'dist');
+  try {
+    for (const { prefix, dir } of builds) {
+      if (!prefix) {
+        cpSync(dir, stage, { recursive: true });
+      } else {
+        cpSync(join(dir, prefix), join(stage, prefix), { recursive: true });
+        mergeAssets(join(dir, 'assets'), join(stage, 'assets'));
+      }
+    }
+    const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset ${[...namespaces].join(' ')}>\n${[...entries.values()].join('\n')}\n</urlset>\n`;
+    writeFileSync(join(stage, 'hashmap.json'), JSON.stringify(hashes));
+    writeFileSync(join(stage, 'sitemap.xml'), sitemap);
+    rmSync(output, { recursive: true, force: true });
+    renameSync(stage, output);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+  return { sitemapUrls: entries.size, hashEntries: Object.keys(hashes).length };
 }
 
 export function entryAssetUrls(html, base = 'https://fonghehe.github.io/blog/') {
@@ -159,8 +188,9 @@ self.addEventListener('install', event => { event.waitUntil((async () => { await
 self.addEventListener('activate', event => { event.waitUntil((async () => { await Promise.all((await caches.keys()).filter(name => (name.startsWith(PREFIX) && !Object.values(NAMES).includes(name)) || (name.startsWith('workbox-precache-') && name.includes('/blog/'))).map(name => caches.delete(name))); await self.clients.claim(); })()); });
 async function remember(name, request, response, limit) {
   if (!response || !response.ok || response.type === 'opaque') return;
+  const copy = response.clone();
   const cache = await caches.open(name);
-  await cache.put(request, response.clone());
+  await cache.put(request, copy);
   const keys = await cache.keys();
   await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map(key => cache.delete(key)));
 }
@@ -172,15 +202,16 @@ function timed(promise) {
 async function respond(event, isPage) {
   const request = event.request;
   const name = isPage ? NAMES.pages : NAMES.assets;
-  const cache = await caches.open(name);
-  const network = fetch(request).then(async response => { await remember(name, request, response, isPage ? 60 : 240).catch(() => {}); return response; });
-  // A timed-out request may still complete and refresh the cache in the background.
-  event.waitUntil(network.catch(() => {}));
+  const network = fetch(request);
+  // Stream the response immediately. Cache writes and asset downloads (notably
+  // the search index) must not be limited by the navigation fallback timeout.
+  event.waitUntil(network.then(response => remember(name, request, response, isPage ? 60 : 240)).catch(() => {}));
   try {
-    const response = await timed(network);
+    const response = await (isPage ? timed(network) : network);
     if (response.ok || response.status < 500) return response;
     throw new Error('Server unavailable');
   } catch {
+    const cache = await caches.open(name);
     const cached = await cache.match(request, { ignoreSearch: isPage });
     if (cached) return cached;
     const shellCache = await caches.open(NAMES.shell);
@@ -215,7 +246,9 @@ self.addEventListener('message', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith('/blog/') || /(?:umami|giscus)/i.test(url.pathname)) return;
+  // External integrations stay outside the origin. The local Giscus Vue
+  // chunk is part of the shell and must also work during offline hydration.
+  if (request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith('/blog/')) return;
   const page = request.mode === 'navigate';
   const asset = /\\.(?:js|css|woff2?|png|svg|ico|webmanifest)$/.test(url.pathname);
   if (page || asset) event.respondWith(respond(event, page));

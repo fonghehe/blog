@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
 import vm from 'node:vm';
 import { createPageHead } from '../docs/.vitepress/seo.ts';
+import { buildLocales, localeBuild } from '../scripts/lib/locale-build.mjs';
 import { articleUrl, selectFeedPosts, mergeBuilds, finalizePwa, publicationDate } from '../scripts/lib/publishing.mjs';
 
 async function fixture(t) {
@@ -70,46 +71,80 @@ test('RSS excludes drafts, future/invalid dates and indexes and resolves base UR
   assert.equal(articleUrl('en/posts/a.html'), 'https://fonghehe.github.io/blog/en/posts/a.html');
 });
 
-async function buildFixture(root) {
-  for (const file of ['main/index.html', 'main/en/index.html', 'main/ja/index.html', 'variant/zh-tw/index.html', 'variant/zh-hk/index.html', 'main/assets/main.js', 'variant/assets/variant.js']) {
-    await mkdir(join(root, file, '..'), { recursive: true });
-    await writeFile(join(root, file), file);
+test('each build selects exactly one locale, including metadata and dead link exceptions', () => {
+  assert.deepEqual(buildLocales, ['zh', 'en', 'ja', 'zh-tw', 'zh-hk']);
+  assert.throws(() => localeBuild('typo'), /Expected a locale/);
+  assert.deepEqual(localeBuild().srcExclude, []);
+  assert.equal(localeBuild().articleDirs.length, 10);
+  for (const locale of buildLocales) {
+    const config = localeBuild(locale);
+    const prefix = locale === 'zh' ? '' : locale + '/';
+    assert.deepEqual(config.articleDirs, [prefix + 'posts', prefix + 'archive']);
+    assert.equal(config.outDir, '.vitepress/dist-' + locale);
+    const [ignore] = config.ignoreDeadLinks;
+    assert.equal(ignore('../unknown'), false);
+    for (const other of buildLocales) {
+      const dir = other === 'zh' ? '' : other + '/';
+      for (const page of ['index', 'posts/a', 'archive/a']) {
+        assert.equal(ignore('/blog/' + dir + page), other !== locale);
+        assert.equal(ignore('/' + dir + page), other !== locale);
+        assert.equal(config.srcExclude.some(glob => matchesGlob(dir + page + '.md', glob)), other !== locale);
+      }
+    }
   }
-  await writeFile(join(root, 'main/hashmap.json'), JSON.stringify({ index: 'a', 'en_index': 'b' }));
-  await writeFile(join(root, 'variant/hashmap.json'), JSON.stringify({ index: 'other', 'zh-tw_index': 'c', 'zh-hk_index': 'd' }));
-  const xml = paths => `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map(p => `<url><loc>https://fonghehe.github.io/blog/${p}</loc><lastmod>2026-01-01</lastmod></url>`).join('')}</urlset>`;
-  await writeFile(join(root, 'main/sitemap.xml'), xml(['', 'en/', 'ja/', 'posts/shared.html']));
-  await writeFile(join(root, 'variant/sitemap.xml'), xml(['', 'zh-tw/', 'zh-hk/', 'posts/shared.html', 'zh-tw/posts/a.html']));
-}
-
-test('merge unions sitemaps once and preserves both app asset/hash maps on repeated runs', async (t) => {
-  const root = await fixture(t);
-  await buildFixture(root);
-  mergeBuilds(join(root, 'main'), join(root, 'variant'));
-  const sitemap = await readFile(join(root, 'main/sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) || []).length, 7);
-  assert.ok(sitemap.includes('/zh-tw/posts/a.html'));
-  assert.equal(await readFile(join(root, 'main/assets/variant.js'), 'utf8'), 'variant/assets/variant.js');
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'main/hashmap.json'))), { index: 'a', en_index: 'b', 'zh-tw_index': 'c', 'zh-hk_index': 'd' });
-  mergeBuilds(join(root, 'main'), join(root, 'variant'));
-  assert.equal(await readFile(join(root, 'main/sitemap.xml'), 'utf8'), sitemap);
 });
 
-test('merge fails before changing output if expected locale or sitemap is missing', async (t) => {
+async function buildFixture(root) {
+  for (const locale of buildLocales) {
+    const dir = join(root, 'dist-' + locale);
+    const prefix = locale === 'zh' ? '' : locale + '/';
+    await mkdir(join(dir, prefix), { recursive: true });
+    await mkdir(join(dir, 'assets'));
+    await writeFile(join(dir, prefix, 'index.html'), locale);
+    await writeFile(join(dir, prefix, 'rss.xml'), locale);
+    await writeFile(join(dir, 'assets', locale + '.js'), locale);
+    await writeFile(join(dir, 'assets/shared.js'), 'shared');
+    await writeFile(join(dir, 'hashmap.json'), JSON.stringify({ [prefix.replace('/', '_') + 'index.md']: locale }));
+    await writeFile(join(dir, 'sitemap.xml'), `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://fonghehe.github.io/blog/${prefix}</loc><lastmod>2026-01-01</lastmod></url></urlset>`);
+  }
+}
+
+test('merge preserves all apps, hashes, feeds and sitemap metadata without accumulating stale files', async (t) => {
   const root = await fixture(t);
   await buildFixture(root);
-  await rm(join(root, 'variant/zh-hk'), { recursive: true });
-  assert.throws(() => mergeBuilds(join(root, 'main'), join(root, 'variant')), /zh-hk/);
-  assert.equal((await readFile(join(root, 'main/sitemap.xml'), 'utf8')).includes('zh-tw'), false);
-  await mkdir(join(root, 'variant/zh-hk'));
-  await writeFile(join(root, 'variant/zh-hk/index.html'), 'home');
-  await rm(join(root, 'variant/sitemap.xml'));
-  assert.throws(() => mergeBuilds(join(root, 'main'), join(root, 'variant')), /sitemap/);
+  assert.deepEqual(mergeBuilds(root), { sitemapUrls: 5, hashEntries: 5 });
+  const dist = join(root, 'dist');
+  const sitemap = await readFile(join(dist, 'sitemap.xml'), 'utf8');
+  assert.equal((sitemap.match(/<lastmod>/g) || []).length, 5);
+  assert.ok(sitemap.includes('/zh-tw/'));
+  assert.equal(await readFile(join(dist, 'assets/zh-hk.js'), 'utf8'), 'zh-hk');
+  assert.equal(await readFile(join(dist, 'ja/rss.xml'), 'utf8'), 'ja');
+  assert.deepEqual(Object.values(JSON.parse(await readFile(join(dist, 'hashmap.json')))), buildLocales);
+  await writeFile(join(dist, 'stale.html'), 'old');
+  mergeBuilds(root);
+  await assert.rejects(readFile(join(dist, 'stale.html')), /ENOENT/);
+  assert.equal(await readFile(join(dist, 'sitemap.xml'), 'utf8'), sitemap);
+});
+
+test('failed locale merges preserve the existing site', async (t) => {
+  const root = await fixture(t);
+  await buildFixture(root);
+  mergeBuilds(root);
+  const output = join(root, 'dist/index.html');
+  await writeFile(output, 'prior release');
+  await writeFile(join(root, 'dist-ja/assets/shared.js'), 'conflict');
+  assert.throws(() => mergeBuilds(root), /Conflicting asset/);
+  await rm(join(root, 'dist-zh-hk/zh-hk/index.html'));
+  assert.throws(() => mergeBuilds(root), /zh-hk/);
+  await writeFile(join(root, 'dist-zh-hk/zh-hk/index.html'), 'home');
+  await rm(join(root, 'dist-ja/sitemap.xml'));
+  assert.throws(() => mergeBuilds(root), /sitemap/);
+  assert.equal(await readFile(output, 'utf8'), 'prior release');
 });
 
 // Execute the generated worker in an isolated service-worker environment. Request,
 // Response and URL are real platform APIs; only browser cache storage/network are adapters.
-async function workerHarness(code, offline = false, responses = {}) {
+async function workerHarness(code, offline = false, responses = {}, schedule = setTimeout) {
   const listeners = new Map();
   const stores = new Map([['blog-pwa-old-pages', new Map()], ['unrelated-cache', new Map()]]);
   const key = request => typeof request === 'string' ? new URL(request, 'https://fonghehe.github.io').href : request.url;
@@ -138,7 +173,15 @@ async function workerHarness(code, offline = false, responses = {}) {
   };
   const requests = [];
   const self = { location: new URL('https://fonghehe.github.io/blog/sw.js'), clients: { claim() {} }, skipWaiting() {}, addEventListener(name, fn) { listeners.set(name, fn); } };
-  vm.runInNewContext(code, { self, caches: cacheApi, URL, Request, Response, fetch: async request => { const url = key(request); requests.push(url); if (offline) throw new Error('offline'); return responses[url] ? new Response(responses[url], {headers:{'Content-Type':'text/html'}}) : new Response('network'); }, setTimeout, clearTimeout, Promise });
+  vm.runInNewContext(code, {
+    self, caches: cacheApi, URL, Request, Response, setTimeout: schedule, clearTimeout, Promise,
+    fetch: async request => {
+      const url = key(request);
+      requests.push(url);
+      if (offline) throw new Error('offline');
+      return responses[url] ? new Response(await responses[url], { headers: { 'Content-Type': 'text/html' } }) : new Response('network');
+    },
+  });
   async function lifecycle(name) { const work = []; listeners.get(name)({ waitUntil(p) { work.push(p); } }); await Promise.all(work); }
   async function fetchPage(url, destination = '') {
     let result;
@@ -157,12 +200,12 @@ async function workerHarness(code, offline = false, responses = {}) {
 test('final worker precaches a small shell and serves visited pages/assets offline with bounded caches', async (t) => {
   const root = await fixture(t);
   await buildFixture(root);
-  mergeBuilds(join(root, 'main'), join(root, 'variant'));
-  finalizePwa(join(root, 'main'));
-  const manifest = JSON.parse(await readFile(join(root, 'main/manifest.webmanifest')));
+  mergeBuilds(root);
+  finalizePwa(join(root, 'dist'));
+  const manifest = JSON.parse(await readFile(join(root, 'dist/manifest.webmanifest')));
   assert.equal(manifest.scope, '/blog/');
-  assert.ok((await readFile(join(root, 'main/registerSW.js'), 'utf8')).includes('/blog/sw.js'));
-  const worker = await workerHarness(await readFile(join(root, 'main/sw.js'), 'utf8'));
+  assert.ok((await readFile(join(root, 'dist/registerSW.js'), 'utf8')).includes('/blog/sw.js'));
+  const worker = await workerHarness(await readFile(join(root, 'dist/sw.js'), 'utf8'));
   await worker.lifecycle('install');
   await worker.lifecycle('activate');
   assert.equal(worker.stores.has('blog-pwa-old-pages'), false);
@@ -171,10 +214,10 @@ test('final worker precaches a small shell and serves visited pages/assets offli
   assert.ok(precache.length <= 10);
   assert.ok(precache.every(url => !url.includes('@localSearchIndex') && !url.includes('/assets/')));
   for (let i = 0; i < 75; i++) await worker.fetchPage(`https://fonghehe.github.io/blog/zh-hk/posts/${i}.html`, 'document');
-  await worker.fetchPage('https://fonghehe.github.io/blog/assets/variant.js', 'script');
+  await worker.fetchPage('https://fonghehe.github.io/blog/assets/zh-hk.js', 'script');
   worker.setOffline(true);
   assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/zh-hk/posts/74.html', 'document')).text(), 'network');
-  assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/assets/variant.js', 'script')).text(), 'network');
+  assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/assets/zh-hk.js', 'script')).text(), 'network');
   const unavailable = await worker.fetchPage('https://fonghehe.github.io/blog/en/never-visited.html', 'document');
   assert.equal(unavailable.status, 503);
   assert.ok((await unavailable.text()).includes('offline'));
@@ -186,10 +229,11 @@ test('final worker precaches a small shell and serves visited pages/assets offli
 test('offline shell includes only entry assets and works on the first offline reload', async (t) => {
   const root = await fixture(t);
   await buildFixture(root);
-  const main = join(root, 'main');
-  await writeFile(join(main, 'index.html'), '<link rel="preload stylesheet" href="/blog/assets/app.css"><link rel="modulepreload" href="/blog/assets/vendor.js"><link rel="modulepreload" href="/blog/assets/@localSearchIndexroot.js"><script type="module" src="/blog/assets/main.js"></script>');
+  mergeBuilds(root);
+  const main = join(root, 'dist');
+  await writeFile(join(main, 'index.html'), '<link rel="preload stylesheet" href="/blog/assets/app.css"><link rel="modulepreload" href="/blog/assets/Giscus.vendor.js"><link rel="modulepreload" href="/blog/assets/@localSearchIndexroot.js"><script type="module" src="/blog/assets/zh.js"></script>');
   await writeFile(join(main, 'assets/app.css'), 'body{}');
-  await writeFile(join(main, 'assets/vendor.js'), 'export {}');
+  await writeFile(join(main, 'assets/Giscus.vendor.js'), 'export {}');
   await writeFile(join(main, 'assets/@localSearchIndexroot.js'), 'big search index');
   await writeFile(join(main, 'assets/article-unvisited.js'), 'export {}');
   finalizePwa(main);
@@ -198,18 +242,35 @@ test('offline shell includes only entry assets and works on the first offline re
   await worker.lifecycle('activate');
   worker.setOffline(true);
   assert.equal((await worker.fetchPage('https://fonghehe.github.io/blog/assets/@localSearchIndexroot.js', 'script')).status, 503);
-  assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/assets/main.js', 'script')).text(), 'shell');
+  assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/assets/zh.js', 'script')).text(), 'shell');
   assert.equal(await (await worker.fetchPage('https://fonghehe.github.io/blog/assets/app.css', 'style')).text(), 'shell');
   assert.equal((await worker.fetchPage('https://fonghehe.github.io/blog/assets/article-unvisited.js', 'script')).status, 503);
+});
+
+test('a slow search index can finish after the page fallback deadline and load again offline', async (t) => {
+  const root = await fixture(t);
+  await buildFixture(root);
+  mergeBuilds(root);
+  finalizePwa(join(root, 'dist'));
+  const url = 'https://fonghehe.github.io/blog/assets/chunks/@localSearchIndexen.js';
+  const code = await readFile(join(root, 'dist/sw.js'), 'utf8');
+  const { promise, resolve } = Promise.withResolvers();
+  const worker = await workerHarness(code, false, { [url]: promise }, callback => setTimeout(callback, 0));
+  const loaded = worker.fetchPage(url, 'script');
+  setTimeout(() => resolve('index'), 20);
+  assert.equal(await (await loaded).text(), 'index');
+  worker.setOffline(true);
+  assert.equal(await (await worker.fetchPage(url, 'script')).text(), 'index');
 });
 
 test('SPA route caching saves the HTML and lean module needed by offline refresh', async (t) => {
   const root = await fixture(t);
   await buildFixture(root);
-  finalizePwa(join(root, 'main'));
+  mergeBuilds(root);
+  finalizePwa(join(root, 'dist'));
   const url = 'https://fonghehe.github.io/blog/zh-tw/posts/a.html';
   const html = '<link rel="modulepreload" href="/blog/assets/zh-tw_a.lean.js"><link rel="modulepreload" href="/blog/assets/@localSearchIndexzh-tw.js"><h1>Article</h1>';
-  const worker = await workerHarness(await readFile(join(root, 'main/sw.js'), 'utf8'), false, {[url]: html});
+  const worker = await workerHarness(await readFile(join(root, 'dist/sw.js'), 'utf8'), false, {[url]: html});
   await worker.lifecycle('install');
   await worker.lifecycle('activate');
   await worker.cachePage(url + '?utm_source=home');

@@ -1,18 +1,22 @@
+<script lang="ts">
+import { data as posts } from "../../posts/meta.data";
+import { createPostIndex } from "./post-list";
+
+const postIndex = createPostIndex(posts);
+</script>
+
 <script setup lang="ts">
 import { computed } from "vue";
 import { useData, withBase } from "vitepress";
-import { data as posts } from "../../posts/meta.data";
-import { relatedPosts } from "./post-list";
 import { uiCopy } from "./locale";
 
 const { page, frontmatter, lang, localeIndex } = useData();
 const t = computed(() => uiCopy(lang.value));
 const url = computed(() => "/" + page.value.relativePath.replace(/\.md$/, ".html"));
 const related = computed(() => frontmatter.value.date
-  ? relatedPosts(posts, url.value, frontmatter.value.tags || []) : []);
+  ? postIndex.related(url.value, frontmatter.value.tags || []) : []);
 const seriesPosts = computed(() => frontmatter.value.series
-  ? posts.filter((post) => post.series === frontmatter.value.series && post.url !== url.value
-    && post.url.startsWith(localeIndex.value === "root" ? "/posts/" : `/${localeIndex.value}/posts/`)).slice(0, 5)
+  ? postIndex.inSeries(url.value, frontmatter.value.series)
   : []);
 const prefix = computed(() => localeIndex.value === "root" ? "" : `/${localeIndex.value}`);
 </script>
